@@ -1,5 +1,6 @@
 """Checks the value target sent through the Tinker model-pass path."""
 
+from contextlib import nullcontext
 from types import SimpleNamespace
 
 import pytest
@@ -52,6 +53,7 @@ def test_chess_hl_gauss_rejects_wrong_head():
 
 def test_chess_worker_backpropagates_value_loss(monkeypatch):
     monkeypatch.setattr(torch.cuda, "current_device", lambda: "cpu")
+    monkeypatch.setattr(torch, "autocast", lambda **_kwargs: nullcontext())
 
     class ValueModel(torch.nn.Module):
         def __init__(self):
