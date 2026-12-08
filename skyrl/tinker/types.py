@@ -161,7 +161,9 @@ class Datum(BaseModel):
 
 class ForwardBackwardInput(BaseModel):
     data: list[Datum]
-    loss_fn: Literal["cross_entropy", "importance_sampling", "ppo", "gspo", "cispo", "ppo_critic", "dppo"]
+    loss_fn: Literal[
+        "cross_entropy", "importance_sampling", "ppo", "gspo", "cispo", "ppo_critic", "dppo", "chess_hl_gauss"
+    ]
     loss_fn_config: dict[str, float] | None = None
 
 
@@ -352,6 +354,7 @@ SUPPORTED_LOSS_FNS = {
     "cispo",
     "ppo_critic",
     "dppo",
+    "chess_hl_gauss",
 }
 
 # Loss function type mappings used by the JAX backend dispatch path.

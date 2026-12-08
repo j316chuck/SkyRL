@@ -66,6 +66,8 @@ class FSDPPolicyWorkerBase(PolicyWorkerBase):
         use_meta = should_use_meta_init(
             use_meta_tensor=not model_config.tie_word_embeddings, mesh=self.strategy.device_mesh
         )
+        if self.cfg.policy.model.value_classification_bins:
+            use_meta = False
 
         wrapped_model = HFModelWrapper(
             model_path,
@@ -84,6 +86,8 @@ class FSDPPolicyWorkerBase(PolicyWorkerBase):
             meta_init=use_meta,
             language_model_only=self.cfg.policy.language_model_only,
             logprobs_chunk_size=self.cfg.logprobs_chunk_size,
+            value_classification_bins=self.cfg.policy.model.value_classification_bins,
+            value_classification_pad_token_id=self.cfg.policy.model.value_classification_pad_token_id,
         )
         self._seq_parallel_monkey_patch(model=wrapped_model.model)
 
@@ -231,6 +235,10 @@ class FSDPPolicyWorkerBase(PolicyWorkerBase):
 
     def _set_pad_token_id(self, pad_token_id):
         # NOTE (sumanthrh): self.model -> HFModelWrapper; self.model.model -> AutoModelForCausalLM
+        if self.cfg.policy.model.value_classification_bins:
+            pad_token_id = self.cfg.policy.model.value_classification_pad_token_id
+            if pad_token_id is None:
+                raise ValueError("Value classification requires value_classification_pad_token_id")
         self.model.model.config.pad_token_id = pad_token_id
 
     def forward(

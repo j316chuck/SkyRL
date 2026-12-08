@@ -704,10 +704,13 @@ class ForwardBackwardInput(BaseModel):
         "cispo": {"clip_low_threshold", "clip_high_threshold"},
         "ppo_critic": {"value_clip"},
         "dppo": {"delta_low", "delta_high"},
+        "chess_hl_gauss": set(),
     }
 
     data: list[Datum]
-    loss_fn: Literal["cross_entropy", "importance_sampling", "ppo", "gspo", "cispo", "ppo_critic", "dppo"]
+    loss_fn: Literal[
+        "cross_entropy", "importance_sampling", "ppo", "gspo", "cispo", "ppo_critic", "dppo", "chess_hl_gauss"
+    ]
     loss_fn_config: dict[str, float] | None = None
 
     @model_validator(mode="after")

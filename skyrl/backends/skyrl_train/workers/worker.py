@@ -1089,6 +1089,34 @@ class PolicyWorkerBase(Worker):
 
         experience.to_device(torch.cuda.current_device())
 
+        if loss_fn == "chess_hl_gauss":
+            from skyrl.backends.skyrl_train.workers.chess_value_loss import (
+                chess_hl_gauss_loss,
+            )
+
+            if experience.values is None or experience.values.shape[1] != 1:
+                raise ValueError("Chess value batches require one scalar value per sequence")
+            with torch.autocast(dtype=torch.bfloat16, device_type="cuda"):
+                logits = self.model(
+                    experience.sequences,
+                    num_actions=1,
+                    attention_mask=experience.attention_mask,
+                )
+                per_example_loss = chess_hl_gauss_loss(logits, experience.values[:, 0])
+                mean_loss = per_example_loss.mean()
+            self.strategy.backward(mean_loss * microbatch_weight, self.model, self.optimizer)
+            outputs = (
+                [{"elementwise_loss": [float(value)]} for value in per_example_loss.detach().cpu()]
+                if return_per_token_outputs
+                else [{} for _ in range(len(per_example_loss))]
+            )
+            return {
+                "loss": mean_loss.detach().item() * microbatch_weight / self.mesh_rank.dp_size,
+                "response_length": 1,
+                "lr": self.scheduler.get_last_lr()[0],
+                "loss_fn_outputs": outputs,
+            }
+
         sequences = experience.sequences
         old_action_log_probs = experience.action_log_probs
         base_action_log_probs = (

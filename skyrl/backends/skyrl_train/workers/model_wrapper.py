@@ -20,6 +20,7 @@ from transformers import (
     AutoModel,
     AutoModelForCausalLM,
     AutoModelForImageTextToText,
+    AutoModelForSequenceClassification,
     BitsAndBytesConfig,
 )
 
@@ -142,6 +143,8 @@ class HFModelWrapper(nn.Module):
         meta_init: bool = False,
         language_model_only: bool = False,
         logprobs_chunk_size: int = 1024,
+        value_classification_bins: int = 0,
+        value_classification_pad_token_id: int | None = None,
         **kwargs,
     ) -> None:
         super().__init__()
@@ -150,6 +153,60 @@ class HFModelWrapper(nn.Module):
         self.attn_implementation = "flash_attention_2" if use_flash_attention_2 else "sdpa"
         self.remove_microbatch_padding = remove_microbatch_padding
         self.is_vlm = False
+        self.value_classification_bins = value_classification_bins
+        if value_classification_bins:
+            if value_classification_bins != 128 or meta_init or use_flash_attention_2 or remove_microbatch_padding:
+                raise ValueError("HL-Gauss value classification requires 128 bins, SDPA, and ordinary model loading")
+            if lora_rank != 128 or lora_alpha != 256:
+                raise ValueError("Searchless Chess parity requires LoRA rank 128 and alpha 256")
+            config = AutoConfig.from_pretrained(
+                pretrain_or_model,
+                trust_remote_code=True,
+                **model_config_kwargs,
+                num_labels=value_classification_bins,
+            )
+            if hasattr(config, "text_config"):
+                config.text_config.num_labels = value_classification_bins
+            config.pad_token_id = value_classification_pad_token_id
+            config.use_cache = False
+            self.model = AutoModelForSequenceClassification.from_pretrained(
+                pretrain_or_model,
+                config=config,
+                trust_remote_code=True,
+                attn_implementation="sdpa",
+                torch_dtype=torch.float32,
+                device_map=device_map,
+            )
+            if lora_rank:
+                self.model = get_peft_model(
+                    self.model,
+                    LoraConfig(
+                        task_type=TaskType.SEQ_CLS,
+                        r=lora_rank,
+                        lora_alpha=lora_alpha,
+                        lora_dropout=lora_dropout,
+                        bias="none",
+                        target_modules=[
+                            "q_proj",
+                            "k_proj",
+                            "v_proj",
+                            "o_proj",
+                            "in_proj_qkv",
+                            "in_proj_z",
+                            "in_proj_a",
+                            "in_proj_b",
+                            "out_proj",
+                            "gate_proj",
+                            "up_proj",
+                            "down_proj",
+                        ],
+                        modules_to_save=["score", "embed_tokens"],
+                    ),
+                )
+                for parameter in self.model.parameters():
+                    if not parameter.requires_grad:
+                        parameter.data = parameter.data.to(torch.bfloat16)
+            return
         if remove_microbatch_padding:
             assert (
                 self.attn_implementation == "flash_attention_2"
@@ -318,6 +375,10 @@ class HFModelWrapper(nn.Module):
         enable_sample_support_replay: bool = False,
     ) -> torch.Tensor:
         """Returns action log probs"""
+        if self.value_classification_bins:
+            if sequences.ndim != 2 or sequences.shape[1] != 79:
+                raise ValueError("Searchless Chess requires 79 shifted token IDs per example")
+            return self.model(input_ids=sequences, attention_mask=attention_mask, use_cache=False).logits
         has_image_inputs = pixel_values is not None or image_grid_thw is not None
         support_channels = None
         if enable_sample_support_replay:

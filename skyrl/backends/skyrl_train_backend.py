@@ -571,6 +571,8 @@ class SkyRLTrainBackend(AbstractBackend):
         # First-time setup OR critic creation (existing path).
         if model_role == "policy":
             self._cfg = _build_skyrl_train_config(self.base_model, self.config, lora_config)
+            if self._cfg.trainer.policy.model.value_classification_bins and self._cfg.trainer.strategy != "fsdp":
+                raise ValueError("Chess value classification currently requires the FSDP training backend")
 
             if not ray.is_initialized():
                 logger.info("Initializing Ray with runtime environment")
@@ -718,7 +720,9 @@ class SkyRLTrainBackend(AbstractBackend):
         self._publish_inference_state(None)
         logger.info(f"Successfully deleted model {model_id}")
 
-    def _to_training_batch(self, prepared_batch: types.PreparedModelPassBatch, role: str) -> TrainingInputBatch:
+    def _to_training_batch(
+        self, prepared_batch: types.PreparedModelPassBatch, role: str, loss_fn: str | None = None
+    ) -> TrainingInputBatch:
         """Convert PreparedModelPassBatch to TrainingInputBatch."""
         if not prepared_batch.all_model_inputs:
             return TrainingInputBatch({})
@@ -739,6 +743,11 @@ class SkyRLTrainBackend(AbstractBackend):
             rendered_inputs = render_model_input(prepared_batch.all_model_inputs)
 
         all_input_ids = [r.prompt_ids for r in rendered_inputs]
+        if loss_fn == "chess_hl_gauss":
+            if any(targets for targets in prepared_batch.all_targets):
+                raise ValueError("Chess value examples must supply 79 input tokens and no target tokens")
+            if any(len(values) != 1 for values in prepared_batch.all_values):
+                raise ValueError("Chess value examples must supply one scalar value")
 
         # SkyRL-Train shifts internally, so provide the full sequence length by
         # appending the last target token to each already-shifted input.
@@ -748,7 +757,12 @@ class SkyRLTrainBackend(AbstractBackend):
         ]
 
         max_seq_len = max(len(seq) for seq in full_sequences)
-        max_response_len = max(len(weights) for weights in prepared_batch.all_token_weights)
+        token_weights = (
+            [[1.0] for _ in prepared_batch.all_token_weights]
+            if loss_fn == "chess_hl_gauss"
+            else prepared_batch.all_token_weights
+        )
+        max_response_len = max(len(weights) for weights in token_weights)
 
         sequences, attention_masks, loss_masks, response_masks = [], [], [], []
         action_log_probs_list, advantages_list = [], []
@@ -771,7 +785,7 @@ class SkyRLTrainBackend(AbstractBackend):
 
         for seq, weights, logprobs, advs, values, returns, rollout_lps in zip(
             full_sequences,
-            prepared_batch.all_token_weights,
+            token_weights,
             prepared_batch.all_sampling_logprobs,
             prepared_batch.all_advantages,
             prepared_batch.all_values,
@@ -828,6 +842,8 @@ class SkyRLTrainBackend(AbstractBackend):
                 batch_dict["rollout_logprobs"] = action_log_probs_tensor
         if has_advantages:
             batch_dict["advantages"] = torch.tensor(advantages_list, dtype=torch.float32)
+        if loss_fn == "chess_hl_gauss":
+            batch_dict["values"] = torch.tensor(prepared_batch.all_values, dtype=torch.float32)
         if role == "critic":
             if has_values != has_returns:
                 raise ValueError("Critic batches must provide both values and returns, or neither")
@@ -1007,6 +1023,11 @@ class SkyRLTrainBackend(AbstractBackend):
         return None
 
     def _validate_batch_role_and_loss(self, role: str, loss_fn: str):
+        is_value_model = bool(self._cfg.trainer.policy.model.value_classification_bins)
+        if loss_fn == "chess_hl_gauss" and (role != "policy" or not is_value_model):
+            raise ValueError("chess_hl_gauss requires a value classification policy model")
+        if role == "policy" and is_value_model and loss_fn != "chess_hl_gauss":
+            raise ValueError("Value classification policy models require chess_hl_gauss")
         if role == "critic" and loss_fn not in {"ppo", "ppo_critic"}:
             raise ValueError(f"Critic batches must use loss_fn='ppo' or 'ppo_critic', got {loss_fn!r}")
         if role != "critic" and loss_fn == "ppo_critic":
@@ -1075,7 +1096,7 @@ class SkyRLTrainBackend(AbstractBackend):
             )
         ):
             raise ValueError("Critic forward_backward requires values and returns for every response token")
-        batch = self._to_training_batch(prepared_batch, role)
+        batch = self._to_training_batch(prepared_batch, role, loss_fn)
         micro_bs = (
             self._cfg.trainer.micro_train_batch_size_per_gpu if self._cfg.trainer.strategy == "megatron" else None
         )
@@ -1160,6 +1181,8 @@ class SkyRLTrainBackend(AbstractBackend):
         prepared_batch: types.PreparedModelPassBatch,
     ) -> dict[str, types.ForwardBackwardOutput | types.ErrorResponse]:
         role = self._get_batch_role(prepared_batch.all_model_ids)
+        if role == "policy" and self._cfg.trainer.policy.model.value_classification_bins:
+            raise ValueError("Chess value models require forward_backward with chess_hl_gauss")
         batch = self._to_training_batch(prepared_batch, role)
         micro_bs = (
             self._cfg.trainer.micro_forward_batch_size_per_gpu if self._cfg.trainer.strategy == "megatron" else None

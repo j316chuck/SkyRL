@@ -179,6 +179,10 @@ class FakeInt4QatConfig(BaseConfig):
 class ModelConfig(BaseConfig):
     path: Optional[str] = None
     """HuggingFace model path (or local directory) for this model."""
+    value_classification_bins: int = 0
+    """Use a sequence classification head with this many value bins when positive."""
+    value_classification_pad_token_id: Optional[int] = None
+    """Pad token ID used to select the last real token for value classification."""
     lora: SkyRLLoraConfig = field(default_factory=SkyRLLoraConfig)
     fake_int4_qat: FakeInt4QatConfig = field(default_factory=FakeInt4QatConfig)
 
