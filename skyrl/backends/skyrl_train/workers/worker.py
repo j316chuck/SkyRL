@@ -1104,7 +1104,8 @@ class PolicyWorkerBase(Worker):
                 )
                 per_example_loss = chess_hl_gauss_loss(logits, experience.values[:, 0])
                 mean_loss = per_example_loss.mean()
-            self.strategy.backward(mean_loss * microbatch_weight, self.model, self.optimizer)
+            global_batch_scale = loss_fn_config["global_batch_scale"]
+            self.strategy.backward(mean_loss * microbatch_weight * global_batch_scale, self.model, self.optimizer)
             outputs = (
                 [{"elementwise_loss": [float(value)]} for value in per_example_loss.detach().cpu()]
                 if return_per_token_outputs

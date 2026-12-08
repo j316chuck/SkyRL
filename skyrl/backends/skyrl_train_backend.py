@@ -1111,6 +1111,8 @@ class SkyRLTrainBackend(AbstractBackend):
             )
         loss_fn_config = next((c for c in prepared_batch.all_loss_fn_configs if c is not None), None)
         loss_fn, loss_fn_config = self._normalize_policy_loss_request(role, loss_fn, loss_fn_config)
+        if loss_fn == "chess_hl_gauss":
+            loss_fn_config = {**(loss_fn_config or {}), "global_batch_scale": len(prepared_batch.all_model_inputs) / 4096}
         # Single model_id per sub-batch (split upstream); pass it so the
         # dispatch layer can swap to the right LoRA adapter before the op.
         model_id = prepared_batch.all_model_ids[0] if prepared_batch.all_model_ids else None
