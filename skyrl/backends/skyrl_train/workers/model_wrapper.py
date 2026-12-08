@@ -378,7 +378,7 @@ class HFModelWrapper(nn.Module):
         if self.value_classification_bins:
             if sequences.ndim != 2 or sequences.shape[1] != 79:
                 raise ValueError("Searchless Chess requires 79 shifted token IDs per example")
-            return self.model(input_ids=sequences, attention_mask=attention_mask, use_cache=False).logits
+            return self.model(input_ids=sequences, use_cache=False).logits
         has_image_inputs = pixel_values is not None or image_grid_thw is not None
         support_channels = None
         if enable_sample_support_replay:
