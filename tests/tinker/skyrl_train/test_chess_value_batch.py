@@ -78,8 +78,16 @@ def test_chess_worker_backpropagates_value_loss(monkeypatch):
     )
 
     result = PolicyWorkerBase._forward_backward_micro(
-        worker, experience, microbatch_weight=0.5, loss_fn="chess_hl_gauss"
+        worker,
+        experience,
+        microbatch_weight=0.5,
+        loss_fn="chess_hl_gauss",
+        loss_fn_config={"global_batch_scale": 0.25},
     )
     torch.testing.assert_close(torch.tensor(result["loss"]), torch.log(torch.tensor(128.0)) / 4, rtol=0, atol=1e-6)
     assert model.logits.grad is not None
-    assert model.logits.grad.abs().sum() > 0
+    expected = torch.autograd.grad(
+        chess_hl_gauss_loss(model.logits, experience.values[:, 0]).mean() * 0.125,
+        model.logits,
+    )[0]
+    torch.testing.assert_close(model.logits.grad, expected)
