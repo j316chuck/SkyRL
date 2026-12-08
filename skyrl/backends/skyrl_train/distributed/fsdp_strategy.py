@@ -333,6 +333,7 @@ class FSDPStrategy(DistributedStrategy):
         from safetensors.torch import save_file
 
         from skyrl.backends.skyrl_train.distributed.fsdp_utils import (
+            collect_lora_params,
             layered_summon_lora_params,
         )
 
@@ -347,7 +348,11 @@ class FSDPStrategy(DistributedStrategy):
                 peft_config["peft_type"] = peft_config["peft_type"].value
                 peft_config["target_modules"] = list(peft_config["target_modules"])
 
-        lora_params = layered_summon_lora_params(model)
+        # PEFT needs the full state dict to find modules_to_save outside LoRA layers.
+        if model.peft_config["default"].modules_to_save:
+            lora_params = collect_lora_params(model)
+        else:
+            lora_params = layered_summon_lora_params(model)
 
         if self.is_rank_0():
             save_file(lora_params, os.path.join(lora_save_path, "adapter_model.safetensors"))
